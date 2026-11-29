@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Junior.Cal</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <main class="calculator">
+        <div class="brand-label">Junior.Cal</div>
+        <header>
+            <div class="heading-row">
+                <h1>Calculator</h1>
+                <span class="tracking-eyes" aria-hidden="true">
+                    <span class="eye"><span class="pupil"></span></span>
+                    <span class="eye"><span class="pupil"></span></span>
+                </span>
+            </div>
+        </header>
+
+        <label for="expression">Calculation</label>
+        <div class="calculation-row">
+            <textarea id="expression" rows="5" maxlength="350" placeholder="Enter numbers..." inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="Calculation, maximum 350 characters"></textarea>
+            <div class="operators" aria-label="Operators">
+                <button type="button" onclick="addOperator('+')" aria-label="Add">+</button>
+                <button type="button" onclick="addOperator('-')" aria-label="Subtract">−</button>
+                <button type="button" onclick="addOperator('×')" aria-label="Multiply">×</button>
+                <button type="button" onclick="addOperator('÷')" aria-label="Divide">÷</button>
+            </div>
+        </div>
+
+        <div class="limit-note">Maximum 350 characters · Up to 50 operators · Up to 5 lines</div>
+        <div class="actions">
+            <button type="button" class="clear" onclick="clearCalculator()">AC</button>
+            <button type="button" class="equals" onclick="calculate()">=</button>
+        </div>
+
+        <label for="result">Result</label>
+        <div id="result" class="result" aria-live="polite"></div>
+        <div id="message" class="message" role="status"></div>
+    </main>
+
+<script>
+const expression = document.getElementById("expression");
+const resultBox = document.getElementById("result");
+const message = document.getElementById("message");
+const MAX_OPERATORS = 50;
+const MAX_CHARACTERS = 350;
+
+function parseExpression(value) {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const tokens = trimmed.match(/\d+|[+\-×÷]/g) || [];
+    if (tokens.join("") !== trimmed.replace(/\s+/g, "")) return null;
+    if (tokens.length < 3 || tokens.length % 2 === 0) return null;
+    const numbers = tokens.filter((_, index) => index % 2 === 0);
+    const operators = tokens.filter((_, index) => index % 2 === 1);
+    if (operators.length > MAX_OPERATORS ||
+        !numbers.every(n => /^\d+$/.test(n))) return null;
+    return { expression: trimmed, numbers, operators };
+}
+
+function evaluateExpression(parsed) {
+    // Standard arithmetic precedence: multiplication/division before addition/subtraction.
+    const values = [Number(parsed.numbers[0])];
+    const lowPriority = [];
+    for (let i = 0; i < parsed.operators.length; i++) {
+        const op = parsed.operators[i];
+        const next = Number(parsed.numbers[i + 1]);
+        if (op === "×") values[values.length - 1] *= next;
+        else if (op === "÷") {
+            if (next === 0) return null;
+            values[values.length - 1] /= next;
+        } else {
+            lowPriority.push(op);
+            values.push(next);
+        }
+    }
+    return values.slice(1).reduce((total, value, index) =>
+        lowPriority[index] === "+" ? total + value : total - value, values[0]);
+}
+
+function previewResult() {
+    const value = expression.value.trim();
+    if (!value) {
+        resultBox.textContent = "";
+        message.textContent = "";
+        return;
+    }
+
+    // Two operators in a row (for example ++ or +×) are a syntax error.
+    if (/[+\-×÷]\s*[+\-×÷]/.test(value)) {
+        resultBox.textContent = "";
+        message.textContent = "Syntax error: check the operators.";
+        return;
+    }
+
+    const parsed = parseExpression(value);
+    if (!parsed) {
+        resultBox.textContent = "Typing...";
+        return;
+    }
+    const result = evaluateExpression(parsed);
+    if (result === null || !Number.isFinite(result)) {
+        resultBox.textContent = "";
+        message.textContent = "Math error: check the calculation.";
+        return;
+    }
+    resultBox.textContent = String(Number(result.toPrecision(12)));
+}
+
+function addOperator(operator) {
+    const value = expression.value.trimEnd();
+    if (!value || !/\d$/.test(value) || value.length + 3 > MAX_CHARACTERS) return;
+    expression.value = value + " " + operator + " ";
+    expression.focus();
+    expression.setSelectionRange(expression.value.length, expression.value.length);
+    message.textContent = "";
+    previewResult();
+}
+
+function clearCalculator() {
+    expression.value = "";
+    resultBox.textContent = "";
+    message.textContent = "";
+    expression.focus();
+}
+
+async function calculate() {
+    const parsed = parseExpression(expression.value);
+    if (!parsed) {
+        resultBox.textContent = "";
+        message.textContent = "Enter a valid calculation with up to 50 operators.";
+        return;
+    }
+    try {
+        const response = await fetch("/calculate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ expression: parsed.expression })
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error || "Calculation failed.");
+        resultBox.textContent = data.result;
+        message.textContent = "";
+    } catch (error) {
+        resultBox.textContent = "";
+        message.textContent = error.message;
+    }
+}
+
+expression.addEventListener("input", function () {
+    const cleaned = this.value.replace(/[^0-9+\-×÷\s]/g, "").slice(0, MAX_CHARACTERS);
+    if (this.value !== cleaned) this.value = cleaned;
+    previewResult();
+});
+
+expression.addEventListener("keydown", function (event) {
+    if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        calculate();
+    }
+});
+// The pupils gently follow the pointer while staying inside each eye.
+const eyeElements = document.querySelectorAll(".eye");
+document.addEventListener("pointermove", (event) => {
+    eyeElements.forEach((eye) => {
+        const pupil = eye.querySelector(".pupil");
+        const rect = eye.getBoundingClientRect();
+        const centerX = rect.left + rect.width / 2;
+        const centerY = rect.top + rect.height / 2;
+        const dx = event.clientX - centerX;
+        const dy = event.clientY - centerY;
+        const angle = Math.atan2(dy, dx);
+        const distance = Math.min(4, Math.hypot(dx, dy) / 18);
+        pupil.style.transform = `translate(${Math.cos(angle) * distance}px, ${Math.sin(angle) * distance}px)`;
+    });
+});
+</script>
+</body>
+</html>
